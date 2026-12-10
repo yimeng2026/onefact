@@ -25,6 +25,8 @@ OneFact 回答「**这次改动该不该发、该发哪个版本、产物是不�
 | `verify` | 验胶囊完整性、判据漂移、环境漂移 |
 
 外加一个可复用的 **GitHub Action**：PR 改规格自动跑门禁，破坏性变更未升 major 就卡住。
+`compile` 支持 `--lang typescript --lang go`，同一份规格同时编出 Python / TypeScript / Go
+三套 SDK，全部嵌同一个 `spec_hash`——同源编译是可验证的，不是宣传语。
 
 ## 快速开始
 
@@ -93,6 +95,22 @@ python -m onefact.cli compile --spec spec.json --out build   # 接着照常用
 `--strict` 下只要有任何损失就退出码 1——适合要求零损的团队，接受损失的去掉该 flag。
 转换后先看输出的 `lossyNotes` 再决定接不接受。
 
+## 多语言 SDK（同源编译）
+
+```bash
+python -m onefact.cli compile --spec spec.json --out build \
+    --lang typescript --lang go
+# build/client.py + build/typescript/{types.ts,client.ts} + build/go/{model.go,client.go}
+```
+
+Python 默认生成（`--no-python` 可关）；TypeScript 用 `fetch`、Go 用 `net/http`，
+都零第三方依赖。**三套 SDK 嵌同一个 `SPEC_SHA256`**，且共用同一份规格快照与
+CHANGELOG——这是"同源"的硬证据：任一端漂移，`spec_hash` 就对不上。
+生成物的语法由真实工具链验证过：Go 过 `go vet` + `go build`，TS 过 Node 类型剥离语法检查。
+
+`snapshot` 也支持 `--lang`：多语言 SDK 一起进胶囊签名，换机器重放后逐字节比对
+（实测 8 项签名全一致）。
+
 ## CI 集成（GitHub Action）
 
 复制本仓库的 `.github/workflows/example.yml` 到你的 API 仓库，PR 改规格时自动守门：
@@ -155,12 +173,13 @@ patch/架构差异只入 notes。
 ## 判据测试
 
 ```bash
-python -m unittest discover -s tests -v    # 33 项，零外部依赖
+python -m unittest discover -s tests -v    # 41 项，零外部依赖
 ```
 
 覆盖：规格校验、哈希稳定性、各类破坏性/兼容性判定、semver 门禁拒绝撒谎、
 生成测试真能跑过、changelog 确定性、CLI 全流程 + 胶囊重放闭环、
-OpenAPI 适配（$ref/body/有损报告）、CI 门禁通过/拒绝两路径与退出码。
+OpenAPI 适配（$ref/body/有损报告）、CI 门禁通过/拒绝两路径与退出码、
+多语言后端（同源哈希/确定性/真实 go+node 工具链/含三语言的胶囊重放）。
 
 ## 依赖与边界
 
@@ -173,8 +192,8 @@ OpenAPI 适配（$ref/body/有损报告）、CI 门禁通过/拒绝两路径与�
 ## 路线
 
 - [x] v1.0 规格内核 + diff 门禁 + 同源编译 + 胶囊闭环
-- [x] v1.1 OpenAPI 3.x 适配层 + GitHub Action 契约门禁（本次）
-- [ ] TypeScript / Go SDK 编译后端（共用同一份规格与 diff）
+- [x] v1.1 OpenAPI 3.x 适配层 + GitHub Action 契约门禁
+- [x] v1.2 TypeScript / Go SDK 编译后端（共用同一份规格与 diff，本次）
 - [ ] 破坏性变更的人工批准流程（major 版本 + reviewer 二次确认）
 
 MIT License.
