@@ -37,6 +37,22 @@ def _out(d: dict) -> None:
     print(json.dumps(d, ensure_ascii=False, indent=1))
 
 
+def cmd_adapt(a: argparse.Namespace) -> int:
+    from .adapters import AdapterError, load_openapi
+    try:
+        spec_obj, losses = load_openapi(a.openapi, api_name=a.api, version=a.version)
+    except (AdapterError, S.SpecError) as e:
+        print(f"** 适配失败：{e}", file=sys.stderr)
+        return 2
+    p = Path(a.out)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(spec_obj, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    _out({"spec": str(p), "api": spec_obj["api"], "version": spec_obj["version"],
+          "endpoints": len(spec_obj["endpoints"]), "types": len(spec_obj["types"]),
+          "lossyNotes": losses})
+    return 1 if (a.strict and losses) else 0
+
+
 def cmd_init(a: argparse.Namespace) -> int:
     p = Path(a.out)
     if p.exists() and not a.force:
@@ -108,6 +124,14 @@ def main(argv: list[str] | None = None) -> int:
         prog="onefact",
         description="OneFact：规格单一事实源 → SDK/测试/changelog 同源编译 + 契约门禁 + 胶囊封存。")
     sub = ap.add_subparsers(dest="cmd", required=True)
+
+    ad = sub.add_parser("adapt", help="OpenAPI 3.x JSON → OneFact 规格（有损，报告丢弃项）")
+    ad.add_argument("--openapi", required=True, help="OpenAPI 3.x JSON 文件")
+    ad.add_argument("--out", required=True, help="输出的 OneFact 规格 JSON")
+    ad.add_argument("--api", default="", help="覆盖 api 名")
+    ad.add_argument("--version", default="", help="覆盖版本号")
+    ad.add_argument("--strict", action="store_true", help="有语义丢弃时退出码 1（CI 用）")
+    ad.set_defaults(fn=cmd_adapt)
 
     i = sub.add_parser("init", help="生成示例规格")
     i.add_argument("--out", required=True)

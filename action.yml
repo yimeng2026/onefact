@@ -1,0 +1,51 @@
+name: 'OneFact Contract Gate'
+description: 'PR 改 API 规格时自动判破坏性变更：未升 major 版本则失败。规格单一事实源 + semver 门禁。'
+author: 'yimeng2026'
+branding:
+  icon: 'shield'
+  color: 'blue'
+inputs:
+  base-spec:
+    description: '基线规格路径（默认 main 分支的 spec.json）'
+    required: false
+    default: 'spec.json'
+  head-spec:
+    description: 'PR 中的规格路径'
+    required: false
+    default: 'spec.json'
+  python-version:
+    description: 'Python 版本'
+    required: false
+    default: '3.11'
+runs:
+  using: 'composite'
+  steps:
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: ${{ inputs.python-version }}
+    - name: Checkout base spec
+      shell: bash
+      run: |
+        # 取默认分支的规格作为基线，写到临时文件；当前工作区是 PR 版本
+        BASE_REF="${{ github.event.pull_request.base.ref || 'main' }}"
+        git fetch origin "$BASE_REF" --depth=1 || true
+        git show "origin/$BASE_REF:${{ inputs.base-spec }}" > /tmp/onefact-base.json 2>/dev/null || {
+          echo "::error::找不到基线规格 origin/$BASE_REF:${{ inputs.base-spec }}"
+          exit 2
+        }
+    - name: Run contract gate
+      id: gate
+      shell: bash
+      run: |
+        set +e
+        python -m onefact.ci \
+          --base /tmp/onefact-base.json \
+          --head "${{ inputs.head-spec }}" \
+          --markdown >> "$GITHUB_STEP_SUMMARY"
+        rc=$?
+        echo "result=$rc" >> "$GITHUB_OUTPUT"
+        if [ "$rc" -ne 0 ]; then
+          echo "::error::OneFact 契约门禁未通过：破坏性变更必须升 major 版本"
+          exit 1
+        fi

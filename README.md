@@ -20,8 +20,11 @@ OneFact 回答「**这次改动该不该发、该发哪个版本、产物是不�
 | `init` | 生成一份示例规格，照着改 |
 | `compile` | 规格 → Python SDK + 契约测试 + CHANGELOG，确定性字节输出 |
 | `check` | 两版规格 diff：判破坏性/新增/修订，校验 semver 有没有撒谎 |
+| `adapt` | OpenAPI 3.x JSON → OneFact 规格（有损，如实报告丢弃项） |
 | `snapshot` | 编译并封成 Capsule 胶囊（复用 ai-capsule 内核） |
 | `verify` | 验胶囊完整性、判据漂移、环境漂移 |
+
+外加一个可复用的 **GitHub Action**：PR 改规格自动跑门禁，破坏性变更未升 major 就卡住。
 
 ## 快速开始
 
@@ -71,6 +74,45 @@ python -m onefact.cli verify petstore-1.0.0.capsule --root . --anchors --env
 类型名。`in` 支持 `path / query / header / body`。规格不合法（未知类型、重名端点、
 version 不是 x.y.z）直接拒绝编译，不产出半吊子代码。
 
+## 接入现有 OpenAPI
+
+已有 OpenAPI 3.x 规格不必重写，`adapt` 直接转换（只吃 JSON；YAML 先用任意工具转 JSON）：
+
+```bash
+python -m onefact.cli adapt --openapi openapi.json --out spec.json
+python -m onefact.cli compile --spec spec.json --out build   # 接着照常用
+```
+
+`components.schemas → types`、`paths → endpoints`、`$ref` 解析、requestBody 展开为 body
+字段、响应 200/201 → returns。**适配是有损的**，以下命令把损失摆到台面上，不静默吞掉：
+
+- `oneOf/anyOf` 降为 `any`；`allOf` 只取首个成员
+- `enum` / `minLength` 等约束丢弃；内联 `object` 降为 `any`
+- 无 `operationId` 的端点用 `method_path` 生成名字
+
+`--strict` 下只要有任何损失就退出码 1——适合要求零损的团队，接受损失的去掉该 flag。
+转换后先看输出的 `lossyNotes` 再决定接不接受。
+
+## CI 集成（GitHub Action）
+
+复制本仓库的 `.github/workflows/example.yml` 到你的 API 仓库，PR 改规格时自动守门：
+
+```yaml
+- uses: actions/checkout@v4
+- uses: yimeng2026/onefact@v1
+  with:
+    base-spec: spec.json    # 基线（默认分支）
+    head-spec: spec.json    # PR 中的版本
+```
+
+Action 把基线规格取出来，与 PR 版本跑 `python -m onefact.ci`，结果写进
+GitHub Step Summary（✅/❌ + 逐条变更）。删端点只升 patch → 退出码 1、PR 卡住；
+升 major → 通过。判定逻辑在纯函数 `onefact.ci.gate` 里，本地可跑道完全相同的结论：
+
+```bash
+python -m onefact.ci --base main-spec.json --head pr-spec.json --markdown
+```
+
 ## 语义版本门禁（核心判据）
 
 | 改动 | 级别 | 最低版本递增 |
@@ -113,11 +155,12 @@ patch/架构差异只入 notes。
 ## 判据测试
 
 ```bash
-python -m unittest discover -s tests -v    # 18 项，零外部依赖
+python -m unittest discover -s tests -v    # 33 项，零外部依赖
 ```
 
 覆盖：规格校验、哈希稳定性、各类破坏性/兼容性判定、semver 门禁拒绝撒谎、
-生成测试真能跑过、changelog 确定性、CLI 全流程 + 胶囊重放闭环。
+生成测试真能跑过、changelog 确定性、CLI 全流程 + 胶囊重放闭环、
+OpenAPI 适配（$ref/body/有损报告）、CI 门禁通过/拒绝两路径与退出码。
 
 ## 依赖与边界
 
@@ -129,9 +172,9 @@ python -m unittest discover -s tests -v    # 18 项，零外部依赖
 
 ## 路线
 
-- [x] 规格内核 + diff 门禁 + 同源编译 + 胶囊闭环（本次）
-- [ ] OpenAPI → OneFact 规格适配层
+- [x] v1.0 规格内核 + diff 门禁 + 同源编译 + 胶囊闭环
+- [x] v1.1 OpenAPI 3.x 适配层 + GitHub Action 契约门禁（本次）
 - [ ] TypeScript / Go SDK 编译后端（共用同一份规格与 diff）
-- [ ] CI 集成：PR 改规格自动跑 `check`，破坏性变更要求 major + 人工批准
+- [ ] 破坏性变更的人工批准流程（major 版本 + reviewer 二次确认）
 
 MIT License.

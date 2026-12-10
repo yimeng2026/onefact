@@ -1,0 +1,16 @@
+# 示例：在自己的 API 仓库里用 OneFact 守契约。
+# 复制到 .github/workflows/contract-gate.yml，把 spec.json 换成你的规格路径。
+name: Contract Gate
+on:
+  pull_request:
+    branches: [main]
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: yimeng2026/onefact@v1
+        with:
+          base-spec: spec.json
+          head-spec: spec.json

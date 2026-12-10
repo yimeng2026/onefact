@@ -7,3 +7,4 @@ venv/
 *.capsule
 dist/
 build-out/
+.tmp/
