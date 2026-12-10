@@ -17,6 +17,22 @@ inputs:
     description: 'Python 版本'
     required: false
     default: '3.11'
+  approval-file:
+    description: '批准文件路径；给了则在破坏性变更时校验签字（空=只跑 semver 门禁）'
+    required: false
+    default: ''
+  author:
+    description: '变更作者（禁止其自批）；默认取 PR 作者登录名'
+    required: false
+    default: ''
+  reviewers-required:
+    description: '破坏性变更需要的有效批准人数'
+    required: false
+    default: '1'
+  allowed-reviewers:
+    description: '批准人白名单，逗号分隔（对应 CODEOWNERS/配置）；空=不限身份'
+    required: false
+    default: ''
 runs:
   using: 'composite'
   steps:
@@ -39,13 +55,25 @@ runs:
       shell: bash
       run: |
         set +e
-        python -m onefact.ci \
-          --base /tmp/onefact-base.json \
-          --head "${{ inputs.head-spec }}" \
-          --markdown >> "$GITHUB_STEP_SUMMARY"
+        ARGS="--base /tmp/onefact-base.json --head ${{ inputs.head-spec }} --markdown"
+        AUTHOR="${{ inputs.author || github.event.pull_request.user.login }}"
+        if [ -n "$AUTHOR" ]; then ARGS="$ARGS --author $AUTHOR"; fi
+        APPROVAL="${{ inputs.approval-file }}"
+        if [ -n "$APPROVAL" ]; then ARGS="$ARGS --approval $APPROVAL"; fi
+        NEED="${{ inputs.reviewers-required }}"
+        if [ -n "$NEED" ]; then ARGS="$ARGS --reviewers-required $NEED"; fi
+        ALLOWED="${{ inputs.allowed-reviewers }}"
+        if [ -n "$ALLOWED" ]; then
+          IFS=',' read -ra NAMES <<< "$ALLOWED"
+          for n in "${NAMES[@]}"; do
+            n=$(echo "$n" | xargs)
+            [ -n "$n" ] && ARGS="$ARGS --allow-reviewer $n"
+          done
+        fi
+        python -m onefact.ci $ARGS >> "$GITHUB_STEP_SUMMARY"
         rc=$?
         echo "result=$rc" >> "$GITHUB_OUTPUT"
         if [ "$rc" -ne 0 ]; then
-          echo "::error::OneFact 契约门禁未通过：破坏性变更必须升 major 版本"
+          echo "::error::OneFact 契约门禁未通过：破坏性变更必须升 major 版本并取得有效批准"
           exit 1
         fi

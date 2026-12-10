@@ -86,10 +86,37 @@ def cmd_check(a: argparse.Namespace) -> int:
     except S.SpecError as e:
         print(f"** 规格不合法：{e}", file=sys.stderr)
         return 2
+    if getattr(a, "approval", None):
+        from .ci import gate_with_approval
+        r = gate_with_approval(a.prev, a.spec, approval_path=a.approval,
+                               author=a.author, reviewers_required=a.reviewers_required,
+                               allowed_reviewers=a.allow_reviewer or None)
+        _out(r)
+        return 0 if r["ok"] else 1
     d = D.diff_specs(old, new)
     gate = D.check_version(old, new, d)
     _out({"diff": d, "gate": gate})
     return 0 if gate["ok"] else 1
+
+
+def cmd_approve(a: argparse.Namespace) -> int:
+    from .approval import (ApprovalError, create_approval, load_approval, save_approval)
+    try:
+        base, head = S.load_spec(a.prev), S.load_spec(a.spec)
+        existing = load_approval(a.out) if a.append and Path(a.out).is_file() else None
+        approval = create_approval(base, head, reviewer=a.reviewer, comment=a.comment,
+                                   date=a.date, author=a.author, existing=existing)
+        save_approval(approval, a.out)
+    except (S.SpecError, ApprovalError) as e:
+        print(f"** 批准失败：{e}", file=sys.stderr)
+        return 2
+    from .approval import verify_approval
+    v = verify_approval(approval, base, head, author=a.author,
+                        reviewers_required=a.reviewers_required)
+    _out({"file": a.out, "version": f"{base['version']} → {head['version']}",
+          "reviewers": [x["reviewer"] for x in approval["approvals"]],
+          "signatureCheck": v["ok"], "summary": v["summary"]})
+    return 0
 
 
 def cmd_snapshot(a: argparse.Namespace) -> int:
@@ -153,10 +180,27 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--no-python", action="store_true", help="不生成 Python SDK（默认生成）")
     c.set_defaults(fn=cmd_compile)
 
-    k = sub.add_parser("check", help="diff 判破坏性变更 + semver 门禁")
+    k = sub.add_parser("check", help="diff 判破坏性变更 + semver 门禁 (+批准)")
     k.add_argument("--spec", required=True)
     k.add_argument("--prev", required=True)
+    k.add_argument("--approval", default="", help="批准文件；破坏性变更时校验")
+    k.add_argument("--author", default="", help="变更作者，禁止其自批")
+    k.add_argument("--reviewers-required", type=int, default=1, help="需要的有效批准人数")
+    k.add_argument("--allow-reviewer", action="append", default=[],
+                   help="批准人白名单，可多次；给了则只认名单内的人")
     k.set_defaults(fn=cmd_check)
+
+    apv = sub.add_parser("approve", help="为破坏性变更签字（可多人追加）")
+    apv.add_argument("--prev", required=True, help="基线规格")
+    apv.add_argument("--spec", required=True, help="新规格")
+    apv.add_argument("--reviewer", required=True, help="批准人姓名")
+    apv.add_argument("--author", default="", help="变更作者（禁止其自批）")
+    apv.add_argument("--comment", default="", help="批准理由")
+    apv.add_argument("--date", default="", help="签字日期（显式传入以保证确定性）")
+    apv.add_argument("--out", required=True, help="批准文件输出路径")
+    apv.add_argument("--append", action="store_true", help="向已有批准文件追加签字")
+    apv.add_argument("--reviewers-required", type=int, default=1, help="需要的有效批准人数")
+    apv.set_defaults(fn=cmd_approve)
 
     s = sub.add_parser("snapshot", help="编译并封成可复现胶囊")
     s.add_argument("--spec", required=True)

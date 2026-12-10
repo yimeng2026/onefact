@@ -19,7 +19,8 @@ OneFact 回答「**这次改动该不该发、该发哪个版本、产物是不�
 | :--- | :--- |
 | `init` | 生成一份示例规格，照着改 |
 | `compile` | 规格 → Python SDK + 契约测试 + CHANGELOG，确定性字节输出 |
-| `check` | 两版规格 diff：判破坏性/新增/修订，校验 semver 有没有撒谎 |
+| `check` | 两版规格 diff：判破坏性/新增/修订，校验 semver 有没有撒谎（可叠加批准校验） |
+| `approve` | 为破坏性变更签字：绑定规格哈希与破坏清单，多人可追加 |
 | `adapt` | OpenAPI 3.x JSON → OneFact 规格（有损，如实报告丢弃项） |
 | `snapshot` | 编译并封成 Capsule 胶囊（复用 ai-capsule 内核） |
 | `verify` | 验胶囊完整性、判据漂移、环境漂移 |
@@ -145,6 +146,40 @@ python -m onefact.ci --base main-spec.json --head pr-spec.json --markdown
 `check` 把 diff 判出的**要求档位**和你声明的**实际递增**比对：删了端点却只写
 `1.0.1`，直接 `ok=false`、退出码 1。版本回退一律按破坏性处理。
 
+## 人工批准：major 不能一个人说了算
+
+版本号诚实只证明"没撒谎"，证明不了"有人同意过"。破坏性变更除了升 major，
+可以要求**第二个人签字**，四道判据任一不满足即拒绝：
+
+1. **内容绑定**：批准记录基线/新规格的稳定哈希，规格改一个字节签字即作废；
+2. **清单绑定**：记录本次破坏性变更的指纹，批准时删 1 个端点、提交时删 3 个 → 作废；
+3. **禁止自批**：变更作者不能给自己签字；
+4. **人数与身份**：至少 N 名互不相同的批准人；可给白名单（对应 CODEOWNERS/配置），
+   名单外的人签字不算数。
+
+```bash
+# 两人分别签（第二人带 --append），签字绑定到具体的 base/head 规格
+onefact approve --prev spec-v1.json --spec spec-v2.json \
+    --reviewer alice --author bob --comment "客户已迁移" --date 2026-12-10 \
+    --out approval.json
+onefact approve --prev spec-v1.json --spec spec-v2.json \
+    --reviewer carol --author bob --date 2026-12-10 \
+    --out approval.json --append
+
+# 门禁叠加批准校验：要 2 名白名单内的批准人
+onefact check --prev spec-v1.json --spec spec-v2.json \
+    --approval approval.json --author bob --reviewers-required 2 \
+    --allow-reviewer alice --allow-reviewer carol
+```
+
+Action 同样支持：`with:` 里传 `approval-file`、`reviewers-required`、
+`allowed-reviewers`（逗号分隔），`author` 默认是 PR 作者。**不传 approval-file 就没有
+这道检查**，老仓库零配置行为不变。
+
+诚实边界：每条签名的 `signature` 是内容完整性校验（防文件被意外改动），
+**不是密码学签名**——它不假装做了密钥管理。防伪造靠批准文件进版本库（commit 身份背书）
+加 CI 白名单限制签字资格。判定是纯函数，本地和 CI 结论完全一致。
+
 ## 确定性：为什么 changelog 不写今天日期
 
 产物进胶囊签名，要求同一份规格永远编译出同样字节。所以：
@@ -173,13 +208,14 @@ patch/架构差异只入 notes。
 ## 判据测试
 
 ```bash
-python -m unittest discover -s tests -v    # 41 项，零外部依赖
+python -m unittest discover -s tests -v    # 57 项，零外部依赖
 ```
 
 覆盖：规格校验、哈希稳定性、各类破坏性/兼容性判定、semver 门禁拒绝撒谎、
 生成测试真能跑过、changelog 确定性、CLI 全流程 + 胶囊重放闭环、
 OpenAPI 适配（$ref/body/有损报告）、CI 门禁通过/拒绝两路径与退出码、
-多语言后端（同源哈希/确定性/真实 go+node 工具链/含三语言的胶囊重放）。
+多语言后端（同源哈希/确定性/真实 go+node 工具链/含三语言的胶囊重放）、
+人工批准（哈希绑定失效/清单外变更/自批拒绝/多人门槛/白名单/无批准向后兼容/CLI 闭环）。
 
 ## 依赖与边界
 
@@ -193,7 +229,7 @@ OpenAPI 适配（$ref/body/有损报告）、CI 门禁通过/拒绝两路径与�
 
 - [x] v1.0 规格内核 + diff 门禁 + 同源编译 + 胶囊闭环
 - [x] v1.1 OpenAPI 3.x 适配层 + GitHub Action 契约门禁
-- [x] v1.2 TypeScript / Go SDK 编译后端（共用同一份规格与 diff，本次）
-- [ ] 破坏性变更的人工批准流程（major 版本 + reviewer 二次确认）
+- [x] v1.2 TypeScript / Go SDK 编译后端（共用同一份规格与 diff）
+- [x] v1.3 破坏性变更的人工批准流程（哈希绑定 + 禁止自批 + 多人门槛 + CI 白名单，本次）
 
 MIT License.
