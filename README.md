@@ -1,0 +1,137 @@
+# OneFact — API 契约单一事实源
+
+> 规格改一行，SDK、测试、changelog 同源重编；破坏性变更自动拦下，每个版本封成可复现胶囊。
+
+## 一句话
+
+API 项目里，规格、SDK、测试、文档各写各的，改一处漏三处。半年后没人说得清
+「这个客户端到底对应哪版契约」。OneFact 把**规格当唯一事实源**：所有下游产物
+从它确定性编译，任何手改都会在契约测试里暴露；契约怎么变、该升哪个版本号，
+由 diff 判据说了算；每个版本连产物带配方封进 Capsule，换机器能原样重放。
+
+和相邻工具的区别：OpenAPI 回答「API 长什么样」，openapi-generator 能生成 SDK；
+OneFact 回答「**这次改动该不该发、该发哪个版本、产物是不是从同一份契约来的**」——
+它管的是契约的**演进纪律**，生成只是其中一环。
+
+## 五个能力
+
+| 命令 | 作用 |
+| :--- | :--- |
+| `init` | 生成一份示例规格，照着改 |
+| `compile` | 规格 → Python SDK + 契约测试 + CHANGELOG，确定性字节输出 |
+| `check` | 两版规格 diff：判破坏性/新增/修订，校验 semver 有没有撒谎 |
+| `snapshot` | 编译并封成 Capsule 胶囊（复用 ai-capsule 内核） |
+| `verify` | 验胶囊完整性、判据漂移、环境漂移 |
+
+## 快速开始
+
+```bash
+# 1. 生成规格并按需修改
+python -m onefact.cli init --out spec.json
+#   编辑 spec.json：api / version / types / endpoints
+
+# 2. 同源编译（产物在 build/，不要手改）
+python -m onefact.cli compile --spec spec.json --out build
+
+# 3. 跑生成的契约测试：SDK 与规格漂移即失败
+cd build && python -m unittest test_contract -q
+
+# 4. 改规格后先过门禁（退出码 1 = 拒绝发布）
+python -m onefact.cli check --spec new.json --prev spec.json
+
+# 5. 封存这一版（需 ai-capsule 内核，见下）
+python -m onefact.cli snapshot --spec spec.json --out build \
+    --capsule petstore-1.0.0.capsule --root .
+python -m onefact.cli verify petstore-1.0.0.capsule --root . --anchors --env
+```
+
+## 规格长什么样
+
+```json
+{
+  "api": "PetStore",
+  "version": "1.0.0",
+  "baseUrl": "https://api.example.com/v1",
+  "types": {
+    "Pet": {
+      "id":   {"type": "int",  "required": true},
+      "name": {"type": "str",  "required": true},
+      "tag":  {"type": "str",  "required": false}
+    }
+  },
+  "endpoints": [
+    {"name": "getPet", "method": "GET", "path": "/pets/{id}",
+     "params": [{"name": "id", "in": "path", "type": "int"}],
+     "returns": "Pet", "doc": "按 id 取宠物"}
+  ]
+}
+```
+
+基本类型：`str / int / float / bool / bytes / any`，以及 `list[Type]` 和已声明的
+类型名。`in` 支持 `path / query / header / body`。规格不合法（未知类型、重名端点、
+version 不是 x.y.z）直接拒绝编译，不产出半吊子代码。
+
+## 语义版本门禁（核心判据）
+
+| 改动 | 级别 | 最低版本递增 |
+| :--- | :--- | :--- |
+| 删端点、改方法/路径 | 破坏性 | major |
+| 删参数、改参数类型/位置 | 破坏性 | major |
+| 新增必填参数/字段、可选变必填 | 破坏性 | major |
+| 删类型/字段、改字段类型、改返回类型 | 破坏性 | major |
+| 新增端点、新增可选参数/字段、新增类型 | 向下兼容新增 | minor |
+| 仅 doc、错误码、baseUrl 变化 | 修订 | patch |
+
+`check` 把 diff 判出的**要求档位**和你声明的**实际递增**比对：删了端点却只写
+`1.0.1`，直接 `ok=false`、退出码 1。版本回退一律按破坏性处理。
+
+## 确定性：为什么 changelog 不写今天日期
+
+产物进胶囊签名，要求同一份规格永远编译出同样字节。所以：
+
+- 产物里不写当前时间、不写绝对路径、不写环境信息；
+- CHANGELOG 的日期由 `--date` **显式传入**，不传就省略（同一规格今天编明天编哈希一致）；
+- 规格快照去掉 `source` 元数据后排序序列化，换文件名不改变契约哈希。
+
+## 胶囊闭环
+
+`snapshot` 复用 [ai-capsule](https://github.com/yimeng2026/ai-capsule) 内核
+（设 `CAPSULE_HOME` 或放在同级目录）。配方**自包含**：引用胶囊内的
+`spec.snapshot.json` 而非机器上的原始路径，重放时内核先把快照还原到输出目录，
+再从快照编译。有上一版时连 `prev.snapshot.json` 一起带上，CHANGELOG 也能逐字节复现。
+
+```bash
+# 换机器重放：签名逐字节比对，证明产物确实来自那份规格
+PYTHONPATH=/path/to/ai-capsule python -m capsule.cli replay \
+    petstore-1.0.0.capsule --work-dir /tmp/replay --root .
+```
+
+编译器代码（`onefact/*.py`）作判据锚点：代码改了，`verify --anchors` 报漂移。
+环境差异分两级（同 ai-capsule）：Python 主/次版本、声明依赖变化判失败，
+patch/架构差异只入 notes。
+
+## 判据测试
+
+```bash
+python -m unittest discover -s tests -v    # 18 项，零外部依赖
+```
+
+覆盖：规格校验、哈希稳定性、各类破坏性/兼容性判定、semver 门禁拒绝撒谎、
+生成测试真能跑过、changelog 确定性、CLI 全流程 + 胶囊重放闭环。
+
+## 依赖与边界
+
+- Python 3.10+，零第三方依赖（SDK 用 `urllib`）。
+- 胶囊功能需 `ai-capsule` 内核；没有它，`compile`/`check` 照常可用，只有
+  `snapshot`/`verify` 报清晰错误。
+- 这是最小 IR，不是 OpenAPI 替代品。真实项目写适配层把 OpenAPI/Protobuf 转成
+  OneFact 规格即可接入同一套门禁与封存。
+
+## 路线
+
+- [x] 规格内核 + diff 门禁 + 同源编译 + 胶囊闭环（本次）
+- [ ] OpenAPI → OneFact 规格适配层
+- [ ] TypeScript / Go SDK 编译后端（共用同一份规格与 diff）
+- [ ] CI 集成：PR 改规格自动跑 `check`，破坏性变更要求 major + 人工批准
+
+MIT License.
