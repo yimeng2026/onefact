@@ -55,20 +55,24 @@ def _write_snapshot(spec: dict[str, Any], dest: Path) -> None:
         encoding="utf-8", newline="\n")
 
 
-def make_recipe(*, has_prev: bool) -> dict[str, Any]:
+def make_recipe(*, has_prev: bool, langs: tuple[str, ...]) -> dict[str, Any]:
     """生成自包含配方：命令引用胶囊内的规格快照，不碰机器上的原始路径。"""
     C = _load_capsule()
     argv = [sys.executable, "-m", "onefact.cli", "compile",
             "--spec", "{{OUT}}/spec.snapshot.json", "--out", "{{OUT}}"]
     if has_prev:
         argv += ["--prev", "{{OUT}}/prev.snapshot.json"]
+    for lang in langs:
+        if lang != "python":
+            argv += ["--lang", lang]
     return C.make_recipe(argv, cwd=".", captured=True,
                          notes="OneFact 同源编译；规格/上版快照随胶囊走，重放自包含")
 
 
 def snapshot(spec_path: Path, artifact_dir: Path, out: Path, *,
              root: Path, prev_path: Path | None = None,
-             date: str = "", spec_rel: str = "") -> Path:
+             date: str = "", spec_rel: str = "",
+             langs: tuple[str, ...] = ("python",)) -> Path:
     """把规格版本封成胶囊：产物全进签名，编译器与规格作锚点。"""
     from . import compile as COMP
     C = _load_capsule()
@@ -77,7 +81,7 @@ def snapshot(spec_path: Path, artifact_dir: Path, out: Path, *,
     old = load_spec(prev_path) if prev_path else None
     artifact_dir = Path(artifact_dir)
     artifact_dir.mkdir(parents=True, exist_ok=True)
-    COMP.compile_all(spec, artifact_dir, old=old, date=date)
+    COMP.compile_all(spec, artifact_dir, old=old, date=date, langs=langs)
     # 规格快照（当前 + 上版）写进产物目录，作为参数随胶囊封存、重放还原
     _write_snapshot(spec, artifact_dir / "spec.snapshot.json")
     if old is not None:
@@ -85,7 +89,7 @@ def snapshot(spec_path: Path, artifact_dir: Path, out: Path, *,
 
     param_files = ["spec.snapshot.json"] + (["prev.snapshot.json"] if old else [])
     # CHANGELOG 依赖 date；若传了 date，配方也要带，否则重放产物哈希会变
-    recipe = make_recipe(has_prev=old is not None)
+    recipe = make_recipe(has_prev=old is not None, langs=langs)
     if date:
         recipe["argv"] += ["--date", date]
 

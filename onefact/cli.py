@@ -71,9 +71,10 @@ def cmd_compile(a: argparse.Namespace) -> int:
     except S.SpecError as e:
         print(f"** 规格不合法：{e}", file=sys.stderr)
         return 2
-    digests = COMP.compile_all(spec, a.out, old=old, date=a.date)
+    langs = tuple(a.lang) if a.lang else ("python",)
+    digests = COMP.compile_all(spec, a.out, old=old, date=a.date, langs=langs)
     _out({"out": str(a.out), "version": spec["version"], "specSha256": S.spec_hash(spec),
-          "products": digests})
+          "langs": list(langs), "products": digests})
     return 0
 
 
@@ -101,7 +102,8 @@ def cmd_snapshot(a: argparse.Namespace) -> int:
         except ValueError:
             pass  # 规格在仓库外：仍可封存，只是不作为锚点
         cap = snapshot(Path(a.spec), Path(a.out), Path(a.capsule), root=root,
-                       prev_path=prev, date=a.date, spec_rel=spec_rel)
+                       prev_path=prev, date=a.date, spec_rel=spec_rel,
+                       langs=tuple(a.lang) if a.lang else ("python",))
     except (S.SpecError, RuntimeError) as e:
         print(f"** 封存失败：{e}", file=sys.stderr)
         return 2
@@ -143,6 +145,8 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--out", required=True)
     c.add_argument("--prev", default="", help="上一版规格（生成 CHANGELOG diff）")
     c.add_argument("--date", default="", help="发布日（显式传入以保证确定性；缺省省略）")
+    c.add_argument("--lang", action="append", default=[],
+                   help="额外 SDK 语言：typescript/ts/go；可多次，默认只 python")
     c.set_defaults(fn=cmd_compile)
 
     k = sub.add_parser("check", help="diff 判破坏性变更 + semver 门禁")
@@ -156,6 +160,8 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--capsule", required=True)
     s.add_argument("--prev", default="")
     s.add_argument("--date", default="")
+    s.add_argument("--lang", action="append", default=[],
+                   help="额外 SDK 语言：typescript/ts/go；可多次")
     s.add_argument("--root", default="", help="源码仓库根（默认当前目录）")
     s.set_defaults(fn=cmd_snapshot)
 

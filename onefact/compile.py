@@ -194,22 +194,42 @@ def compile_changelog(old: dict[str, Any] | None, new: dict[str, Any],
 
 
 def compile_all(spec: dict[str, Any], out_dir, *,
-                old: dict[str, Any] | None = None, date: str = "") -> dict[str, str]:
-    """编译全部产物到 out_dir，返回 {文件名: sha256}（确定性）。"""
+                old: dict[str, Any] | None = None, date: str = "",
+                langs: tuple[str, ...] = ("python",)) -> dict[str, str]:
+    """编译全部产物到 out_dir，返回 {相对路径: sha256}（确定性）。
+
+    ``langs`` 决定额外生成哪些语言的 SDK；默认只 python 保持旧行为。
+    所有语言共用同一份 spec（同一 spec_hash）与同一 CHANGELOG，
+    这是「同源编译」的可验证证据。
+    """
     from pathlib import Path
     import hashlib
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
-    products = {
-        "client.py": compile_sdk(spec),
-        "test_contract.py": compile_tests(spec),
-        "CHANGELOG.md": compile_changelog(old, spec, date=date),
-        "spec.snapshot.json": __import__("json").dumps(
-            {k: v for k, v in spec.items() if k != "source"},
-            ensure_ascii=False, sort_keys=True, indent=1) + "\n",
-    }
+    products: dict[str, str] = {}
+
+    if "python" in langs:
+        products.update({
+            "client.py": compile_sdk(spec),
+            "test_contract.py": compile_tests(spec),
+        })
+    # CHANGELOG 与规格快照与语言无关，始终只出一份
+    products["CHANGELOG.md"] = compile_changelog(old, spec, date=date)
+    products["spec.snapshot.json"] = __import__("json").dumps(
+        {k: v for k, v in spec.items() if k != "source"},
+        ensure_ascii=False, sort_keys=True, indent=1) + "\n"
+
+    extra = [lang for lang in langs if lang != "python"]
+    if extra:
+        from .backends import compile_backend
+        for lang in sorted(set(extra)):
+            for name, text in compile_backend(lang, spec).items():
+                products[f"{lang}/{name}"] = text
+
     digests: dict[str, str] = {}
     for name, text in sorted(products.items()):
-        (out / name).write_text(text, encoding="utf-8", newline="\n")
+        dest = out / name
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text(text, encoding="utf-8", newline="\n")
         digests[name] = hashlib.sha256(text.encode("utf-8")).hexdigest()
     return digests
