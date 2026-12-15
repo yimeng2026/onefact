@@ -23,9 +23,9 @@ jobs:
       matrix:
         python-version: ["3.11", "3.13"]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: checkout ai-capsule (capsule 内核依赖)
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: yimeng2026/ai-capsule
           path: ai-capsule-src
