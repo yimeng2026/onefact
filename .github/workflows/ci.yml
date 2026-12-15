@@ -34,7 +34,7 @@ jobs:
           python-version: ${{ matrix.python-version }}
       # test_ts_syntax_with_node 依赖 `node --experimental-strip-types --check`；
       # runner 默认 Node 24 不支持该组合，固定到 Node 22。
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
       - name: install test deps
