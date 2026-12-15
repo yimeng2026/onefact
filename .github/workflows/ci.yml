@@ -29,7 +29,7 @@ jobs:
         with:
           repository: yimeng2026/ai-capsule
           path: ai-capsule-src
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
       # test_ts_syntax_with_node 依赖 `node --experimental-strip-types --check`；
